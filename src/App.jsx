@@ -1,5 +1,3 @@
-import { computeVisualStyle } from "./games/gameEngine";
-import { GAMES_MAP } from "./games/gamesMap";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Sparkles,
@@ -17,7 +15,8 @@ import {
 } from "lucide-react";
 import { fetchAniListPool, filterCharacterPool, DEFAULT_CHARACTERS } from "./services/anilist/anilistService";
 import { MODIFIERS_REGISTRY, pickRandomModifier, pickChaosModifiers } from "./modifiers/modifiersRegistry";
-import { GAMES_MAP, computeVisualStyle } from "./games/gameEngine";
+import { computeVisualStyle } from "./games/gameEngine";
+import { GAMES_MAP } from "./games/gamesMap";
 import {
   generateRoomCode,
   loadProfile,
