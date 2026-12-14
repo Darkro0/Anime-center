@@ -1,7 +1,4 @@
 import { MODIFIERS_REGISTRY } from "../modifiers/modifiersRegistry";
-import { QuiEstCeGame } from "./quiEstCeGame";
-import { CodeNameGame } from "./codeNameGame";
-import { QuizGame } from "./quizGame";
 
 export class Game {
   constructor(id, title, subtitle) {
@@ -71,9 +68,3 @@ export function computeVisualStyle(state, elapsedSec = 0, cardIndex = 0) {
 
   return { filter, transform, blurPx };
 }
-
-export const GAMES_MAP = {
-  "qui-est-ce": new QuiEstCeGame(),
-  "code-name": new CodeNameGame(),
-  quiz: new QuizGame()
-};
