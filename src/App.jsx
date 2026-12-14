@@ -31,6 +31,7 @@ export default function App() {
   const [screen, setScreen] = useState("MENU"); // MENU | LOBBY | GAME | RESULTS
   const [joinCodeInput, setJoinCodeInput] = useState("");
   const [room, setRoom] = useState(null);
+  const [netStatus, setNetStatus] = useState("Prêt");
 
   const [rawPool, setRawPool] = useState(DEFAULT_CHARACTERS);
   const [animeCount, setAnimeCount] = useState(15);
@@ -57,22 +58,75 @@ export default function App() {
 
   const playerIdRef = useRef("player_" + Math.random().toString(36).slice(2, 8));
   const busRef = useRef(null);
+  const roomRef = useRef(null);
+  const gameStateRef = useRef(null);
+  roomRef.current = room;
+  gameStateRef.current = gameState;
 
   const activePool = useMemo(() => filterCharacterPool(rawPool, filters), [rawPool, filters]);
 
-  useEffect(() => {
-    const bus = createRoomBus((remoteRoom) => {
-      setRoom((prev) => {
-        if (!prev || prev.code !== remoteRoom.code) return prev;
-        if (remoteRoom.updatedAt >= (prev.updatedAt || 0)) {
-          if (remoteRoom.phase === "PLAYING" && remoteRoom.gameState) {
-            setGameState(remoteRoom.gameState);
-            setScreen("GAME");
-          }
-          return remoteRoom;
-        }
-        return prev;
+  function applyGameActionInternal(action, actorOverride = null) {
+    const currentRoom = roomRef.current;
+    const currentGameState = gameStateRef.current;
+    if (!currentRoom || !currentGameState) return;
+
+    const engine = GAMES_MAP[currentGameState.gameId] || GAMES_MAP["qui-est-ce"];
+    const actor =
+      actorOverride ||
+      currentRoom.players.find((p) => p.id === playerIdRef.current) ||
+      currentRoom.players[0] || { id: playerIdRef.current, name: profile.playerName };
+
+    const nextState = engine.onAction(currentGameState, action, actor);
+    setGameState(nextState);
+
+    if (engine.isOver(nextState)) {
+      const myScore = nextState.scores?.[playerIdRef.current] ?? nextState.scores?.[actor.id] ?? 0;
+      const topScore = Math.max(0, ...Object.values(nextState.scores || { [actor.id]: 0 }));
+      const updatedProfile = recordGameCompletion(profile, {
+        won: myScore > 0 && myScore >= topScore,
+        score: myScore,
+        bestStreak: nextState.bestStreak || 0
       });
+      setProfile(updatedProfile);
+      const nextRoom = { ...currentRoom, phase: "RESULTS", gameState: nextState, updatedAt: Date.now() };
+      setRoom(nextRoom);
+      busRef.current?.broadcast(nextRoom);
+      setScreen("RESULTS");
+    } else {
+      const nextRoom = { ...currentRoom, phase: "PLAYING", gameState: nextState, updatedAt: Date.now() };
+      setRoom(nextRoom);
+      busRef.current?.broadcast(nextRoom);
+    }
+  }
+
+  useEffect(() => {
+    const bus = createRoomBus({
+      onStatusChange: (txt) => setNetStatus(txt),
+      onRemoteUpdate: (remoteRoom) => {
+        if (remoteRoom.gameState) {
+          setGameState(remoteRoom.gameState);
+        }
+        if (remoteRoom.phase === "PLAYING" && remoteRoom.gameState) {
+          setScreen("GAME");
+        } else if (remoteRoom.phase === "RESULTS" && remoteRoom.gameState) {
+          setScreen("RESULTS");
+        } else if (remoteRoom.phase === "LOBBY") {
+          setScreen("LOBBY");
+        }
+        setRoom(remoteRoom);
+      },
+      onClientJoin: (incomingPlayer) => {
+        const current = roomRef.current;
+        if (!current) return;
+        const exists = current.players.some((p) => p.id === incomingPlayer.id);
+        const nextPlayers = exists
+          ? current.players.map((p) => (p.id === incomingPlayer.id ? incomingPlayer : p))
+          : [...current.players, incomingPlayer];
+        syncRoom({ ...current, players: nextPlayers });
+      },
+      onClientAction: (action, actor) => {
+        applyGameActionInternal(action, actor);
+      }
     });
     busRef.current = bus;
     return () => bus.close();
@@ -148,38 +202,40 @@ export default function App() {
       updatedAt: Date.now()
     };
     syncRoom(newRoom);
+    busRef.current?.startHost(code, () => roomRef.current);
     setScreen("LOBBY");
   }
 
   function handleJoinRoom() {
     const code = joinCodeInput.trim().toUpperCase();
     if (!code) return;
-    const existing = readRoomSnapshot(code);
     const me = {
       id: playerIdRef.current,
       name: profile.playerName || "Invité",
       ready: true,
-      isHost: !existing
+      isHost: false
     };
-    const base = existing || {
+    const localFallback = readRoomSnapshot(code) || {
       code,
       phase: "LOBBY",
       mode: "ONLINE",
       gameId: "qui-est-ce",
       modifiers: [],
       settings: { rounds: 8, allowHints: true },
-      players: [],
-      gameState: null
+      players: [me],
+      gameState: null,
+      updatedAt: Date.now()
     };
-    const hasMe = base.players.some((p) => p.id === me.id);
-    const updated = {
-      ...base,
-      players: hasMe
-        ? base.players.map((p) => (p.id === me.id ? { ...p, name: me.name } : p))
-        : [...base.players, me]
-    };
-    syncRoom(updated);
+    setRoom(localFallback);
     setScreen("LOBBY");
+    busRef.current?.joinHost(code, me, () => {
+      const hasMe = localFallback.players.some((p) => p.id === me.id);
+      const updated = {
+        ...localFallback,
+        players: hasMe ? localFallback.players : [...localFallback.players, me]
+      };
+      syncRoom(updated);
+    });
   }
 
   function toggleReady() {
@@ -221,27 +277,12 @@ export default function App() {
   }
 
   function handleGameAction(action) {
-    if (!room || !gameState) return;
-    const engine = GAMES_MAP[gameState.gameId] || GAMES_MAP["qui-est-ce"];
     const actor =
-      room.players.find((p) => p.id === playerIdRef.current) ||
-      room.players[0] || { id: playerIdRef.current, name: profile.playerName };
-    const nextState = engine.onAction(gameState, action, actor);
-    setGameState(nextState);
-
-    if (engine.isOver(nextState)) {
-      const myScore = nextState.scores?.[actor.id] || 0;
-      const topScore = Math.max(0, ...Object.values(nextState.scores || { [actor.id]: 0 }));
-      const updatedProfile = recordGameCompletion(profile, {
-        won: myScore > 0 && myScore >= topScore,
-        score: myScore,
-        bestStreak: nextState.bestStreak || 0
-      });
-      setProfile(updatedProfile);
-      syncRoom({ ...room, phase: "RESULTS", gameState: nextState });
-      setScreen("RESULTS");
-    } else {
-      syncRoom({ ...room, phase: "PLAYING", gameState: nextState });
+      roomRef.current?.players?.find((p) => p.id === playerIdRef.current) ||
+      { id: playerIdRef.current, name: profile.playerName };
+    const sentToHost = busRef.current?.sendActionToHost(action, actor);
+    if (!sentToHost) {
+      applyGameActionInternal(action, actor);
     }
   }
 
@@ -406,6 +447,43 @@ export default function App() {
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
+                <div className="sm:col-span-4">
+                  <label className="mb-1.5 block text-xs text-slate-400">
+                    Statuts de liste AniList (aucun coché = tous les statuts)
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    {[
+                      { id: "COMPLETED", label: "Completed" },
+                      { id: "CURRENT", label: "Watching" },
+                      { id: "PAUSED", label: "On Hold" },
+                      { id: "DROPPED", label: "Dropped" },
+                      { id: "PLANNING", label: "Planning" }
+                    ].map((st) => {
+                      const active = (filters.statuses || []).includes(st.id);
+                      return (
+                        <button
+                          key={st.id}
+                          type="button"
+                          onClick={() => {
+                            const cur = filters.statuses || [];
+                            const nextStatuses = cur.includes(st.id)
+                              ? cur.filter((x) => x !== st.id)
+                              : [...cur, st.id];
+                            setFilters({ ...filters, statuses: nextStatuses });
+                          }}
+                          className={`rounded-lg border px-3 py-1.5 text-xs font-bold transition ${
+                            active
+                              ? "border-fuchsia-400 bg-fuchsia-500/20 text-fuchsia-200"
+                              : "border-slate-800 bg-slate-950 text-slate-400 hover:border-slate-600"
+                          }`}
+                        >
+                          {st.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 <div>
                   <label className="mb-1 block text-xs text-slate-400">Rôle</label>
                   <select
@@ -423,7 +501,7 @@ export default function App() {
                   <label className="mb-1 block text-xs text-slate-400">Année min : {filters.yearMin}</label>
                   <input
                     type="range"
-                    min="1980"
+                    min="1970"
                     max="2026"
                     value={filters.yearMin}
                     onChange={(e) => setFilters({ ...filters, yearMin: Number(e.target.value) })}
@@ -468,12 +546,12 @@ export default function App() {
           <div className="space-y-6">
             <div className="manga-panel flex flex-wrap items-center justify-between gap-4 rounded-2xl p-5">
               <div>
-                <span className="text-xs uppercase tracking-widest text-cyan-400">Salle active</span>
+                <span className="text-xs uppercase tracking-widest text-cyan-400">{netStatus}</span>
                 <h2 className="text-2xl font-black tracking-widest text-white">
                   CODE : <span className="text-fuchsia-400">{room.code}</span>
                 </h2>
                 <p className="text-xs text-slate-400">
-                  Partage ce code à 4 lettres pour synchroniser la salle en ligne ou en local.
+                  Partage ce code à 4 lettres pour rejoindre la salle en ligne ou en local.
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
