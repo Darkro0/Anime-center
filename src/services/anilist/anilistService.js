@@ -153,7 +153,7 @@ export async function fetchAniListPool(username, { forceRefresh = false } = {}) 
           anime: animeTitle,
           year: media.seasonYear || 2020,
           format: media.format || "TV",
-          status: entry.status || list.status || "COMPLETED",
+          status: (entry.status || list.status || "COMPLETED").toUpperCase(),
           score: entry.score || 0,
           role: edge.role === "MAIN" ? "MAIN" : "SUPPORTING",
           popularity: node.favourites || 1000,
@@ -190,8 +190,17 @@ export function filterCharacterPool(characters, filters = {}) {
     minScore = 0
   } = filters;
 
+  const hasExplicitFilter =
+    statuses.length > 0 ||
+    yearMin > 1970 ||
+    formats.length > 0 ||
+    role !== "ALL" ||
+    minPopularity > 0 ||
+    minScore > 0;
+
   const filtered = base.filter((c) => {
-    if (statuses.length > 0 && !statuses.includes(c.status)) return false;
+    const charStatus = (c.status || "").toUpperCase();
+    if (statuses.length > 0 && !statuses.includes(charStatus)) return false;
     if ((c.year || 2000) < yearMin) return false;
     if (formats.length > 0 && c.format && !formats.includes(c.format)) return false;
     if (role !== "ALL" && c.role !== role) return false;
@@ -200,5 +209,6 @@ export function filterCharacterPool(characters, filters = {}) {
     return true;
   });
 
+  if (hasExplicitFilter) return filtered;
   return filtered.length >= 6 ? filtered : base;
 }
