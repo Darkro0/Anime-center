@@ -1,3 +1,5 @@
+import { computeVisualStyle } from "./games/gameEngine";
+import { GAMES_MAP } from "./games/gamesMap";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Sparkles,
