@@ -1,6 +1,4 @@
 import { Game, applyModifiersToState } from "./gameEngine";
-import { QuiEstCeGame } from "./quiEstCeGame";
-import { CodeNameGame } from "./codeNameGame";
 
 const QUESTION_TYPES = ["CHARACTER_NAME", "ANIME_ORIGIN", "SEIYUU", "EXCERPT"];
 
@@ -146,9 +144,3 @@ export class QuizGame extends Game {
     return Boolean(state?.finished);
   }
 }
-
-export const GAMES_MAP = {
-  "qui-est-ce": new QuiEstCeGame(),
-  "code-name": new CodeNameGame(),
-  quiz: new QuizGame()
-};
